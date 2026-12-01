@@ -1,0 +1,181 @@
+# schemy
+
+`schemy` es una CLI en Go para manejar esquemas declarativos y migraciones de PostgreSQL. Genera planes con [Stripe pg-schema-diff](https://github.com/stripe/pg-schema-diff), ejecuta SQL con `pgx`, guarda un historial propio con checksums SHA-256 y conserva compatibilidad de directorio con Atlas.
+
+Documentación en inglés: [README.md](README.md)
+
+## Estado
+
+La primera versión incluye:
+
+- `schemy init`
+- `schemy diff`
+- `schemy generate <nombre>`
+- `schemy up`
+- `schemy down`
+- `schemy status`
+- `schemy validate`
+- `schemy baseline`
+- entornos, fuentes ordenadas, directorios y comando posterior configurables en YAML
+- generación y validación de `atlas.sum`
+- migraciones Atlas existentes con nombres `<version>_<nombre>.sql`
+
+## Declarar schemy como herramienta del proyecto
+
+```bash
+go get -tool github.com/kevin-guzman/schemy/cmd/schemy@latest
+```
+
+Esto registra `schemy` en el `go.mod` del proyecto. Después se puede ejecutar sin instalarlo globalmente:
+
+```bash
+go tool schemy --help
+go tool schemy generate add_phone --env local
+go tool schemy up --env runtime
+```
+
+Para actualizar la herramienta declarada:
+
+```bash
+go get -tool github.com/kevin-guzman/schemy/cmd/schemy@latest
+go mod tidy
+```
+
+## Instalación global
+
+```bash
+go install github.com/kevin-guzman/schemy/cmd/schemy@latest
+```
+
+Durante desarrollo:
+
+```bash
+git clone https://github.com/kevin-guzman/schemy.git
+cd schemy
+go build -o bin/schemy ./cmd/schemy
+```
+
+## Configuración
+
+`schemy init` crea un `schemy.yaml`. Una configuración equivalente al proyecto `agents_processor` sería:
+
+```yaml
+version: 1
+default_environment: local
+
+environments:
+  local:
+    url: ${DATABASE_URL}
+    # El usuario de esta instancia necesita permiso para CREATE/DROP DATABASE.
+    dev_url: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    schema:
+      # Se ejecutan exactamente en este orden.
+      dir: internal/infrastructure/database/schema
+      sources:
+        - tenant.sql
+        - tenant_config.sql
+        - user.sql
+        - platform_role.sql
+        - permission.sql
+        - user_platform_role.sql
+        - role.sql
+        - role_permission.sql
+        - tenant_user.sql
+        - tenant_user_role.sql
+        - team.sql
+        - team_user.sql
+        - tenant_key.sql
+        - channel.sql
+        - channel_credential.sql
+        - channel_bot_phone_allowlist.sql
+        - inbox.sql
+        - inbox_channel.sql
+        - contact.sql
+        - contact_identity.sql
+        - conversation.sql
+        - inbox_notification_config.sql
+        - notification_delivery.sql
+        - message.sql
+        - message_provider_data.sql
+        - tag.sql
+        - conversation_tag.sql
+        - conversation_note.sql
+        - webhook_event.sql
+        - audit_log.sql
+        - row_level_security.sql
+    migrations:
+      dir: internal/infrastructure/database/migrations
+      down_dir: .schemy/down
+    history_table: schemy.migrations
+    post_generate:
+      command: sqlc generate
+
+  runtime:
+    url: ${DATABASE_URL}
+    migrations:
+      dir: internal/infrastructure/database/migrations
+      down_dir: .schemy/down
+    history_table: schemy.migrations
+```
+
+Las rutas relativas se resuelven desde la ubicación del YAML. Los elementos de `schema.sources` se resuelven desde `schema.dir`; si no se define `dir`, conservan el comportamiento anterior y se resuelven desde el YAML. También se acepta `source_dir` como alias explícito de `dir`. Una fuente puede ser un archivo o un directorio; dentro de un directorio, los `.sql` se leen en orden lexicográfico. Las variables `${VAR}` se expanden desde el entorno.
+
+## Flujo de trabajo
+
+```bash
+# Compara la base local real con los esquemas declarados.
+schemy diff --env local
+
+# Reconstruye las migraciones en una base temporal y genera el cambio.
+schemy generate add_phone --env local
+
+# Ejecuta las pendientes en un entorno.
+schemy up --env runtime
+
+# Revierte la última migración generada por schemy.
+schemy down --env runtime
+
+schemy status --env runtime
+schemy validate --env runtime
+```
+
+`generate` no usa el estado mutable de `url` como punto de partida: reproduce todas las migraciones en una base temporal creada sobre `dev_url`, y compara el resultado con `schema.sources`. Esto evita generar una migración incompleta porque una base local tenga cambios manuales.
+
+## Compatibilidad con Atlas
+
+El archivo ascendente se guarda como:
+
+```text
+migrations/20261130235959_add_phone.sql
+```
+
+Después de generar, `schemy` reescribe `migrations/atlas.sum` usando el mismo formato y algoritmo acumulativo de Atlas. Por eso Atlas puede seguir leyendo el directorio.
+
+El reverso se guarda fuera de ese directorio:
+
+```text
+.schemy/down/20261130235959_add_phone.sql
+```
+
+Esto es intencional: Atlas interpreta todo `.sql` del directorio de migraciones como un cambio ascendente. Para migraciones antiguas creadas por Atlas, `up`, `status`, `validate` y `baseline` funcionan directamente; `down` requiere agregar manualmente el archivo reverso correspondiente.
+
+## Adoptar una base existente
+
+La adopción no ejecuta de nuevo las migraciones ni elimina el historial de Atlas. Primero verifica que la base realmente coincida con el esquema declarado y después registra las migraciones en el historial independiente de `schemy`:
+
+```bash
+schemy diff --env local
+# Debe responder: Environment local is in sync.
+
+schemy baseline --env runtime
+schemy validate --env runtime
+```
+
+`baseline` registra los archivos actuales sin ejecutar su SQL. El historial vive por defecto en `schemy.migrations`, esquema que se excluye de la comparación declarativa. La tabla de Atlas se conserva, pero `schemy` no la consulta ni la modifica. No ejecutes `baseline` hasta comprobar el `diff`: por definición, el comando confía en que todas las migraciones locales ya están representadas en la base.
+
+## Notas operativas
+
+- `dev_url` debe apuntar a PostgreSQL, no a una base efímera específica; `schemy` crea y elimina bases temporales en esa instancia.
+- Las migraciones se ejecutan en orden lexicográfico de versión.
+- Un checksum aplicado que ya no coincide detiene `up` y `validate`.
+- Los planes conservan `statement_timeout`, `lock_timeout` y advertencias de riesgo producidas por `pg-schema-diff`.

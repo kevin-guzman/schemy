@@ -31,9 +31,10 @@ type Environment struct {
 }
 
 type Schema struct {
-	Dir       string   `yaml:"dir"`
-	SourceDir string   `yaml:"source_dir"`
-	Sources   []string `yaml:"sources"`
+	Dir                     string   `yaml:"dir"`
+	SourceDir               string   `yaml:"source_dir"`
+	Sources                 []string `yaml:"sources"`
+	DeferFunctionValidation bool     `yaml:"defer_function_validation"`
 }
 
 type Migrations struct {

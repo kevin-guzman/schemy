@@ -25,7 +25,13 @@ type Differ struct {
 	temporaryBase *tempdb.Database
 }
 
-func Open(ctx context.Context, databaseURL, devURL string, sources []string, historyTable string) (*Differ, error) {
+func Open(
+	ctx context.Context,
+	databaseURL, devURL string,
+	sources []string,
+	historyTable string,
+	deferFunctionValidation bool,
+) (*Differ, error) {
 	if databaseURL == "" {
 		return nil, fmt.Errorf("database url is empty")
 	}
@@ -44,7 +50,7 @@ func Open(ctx context.Context, databaseURL, devURL string, sources []string, his
 		db.Close()
 		return nil, fmt.Errorf("connect to source database: %w", err)
 	}
-	factory, err := newFactory(ctx, devURL)
+	factory, err := newFactory(ctx, devURL, deferFunctionValidation)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -59,7 +65,13 @@ func Open(ctx context.Context, databaseURL, devURL string, sources []string, his
 // OpenFromMigrations reconstructs the current state by applying all migrations
 // to a temporary database. Generation therefore never depends on a mutable
 // local or production database.
-func OpenFromMigrations(ctx context.Context, devURL string, sources []string, migrationSQL []string) (*Differ, error) {
+func OpenFromMigrations(
+	ctx context.Context,
+	devURL string,
+	sources []string,
+	migrationSQL []string,
+	deferFunctionValidation bool,
+) (*Differ, error) {
 	if devURL == "" {
 		return nil, fmt.Errorf("dev_url is required for temporary databases")
 	}
@@ -67,7 +79,7 @@ func OpenFromMigrations(ctx context.Context, devURL string, sources []string, mi
 	if err != nil {
 		return nil, err
 	}
-	factory, err := newFactory(ctx, devURL)
+	factory, err := newFactory(ctx, devURL, deferFunctionValidation)
 	if err != nil {
 		return nil, err
 	}
@@ -92,25 +104,50 @@ func OpenFromMigrations(ctx context.Context, devURL string, sources []string, mi
 	}, nil
 }
 
-func newFactory(ctx context.Context, devURL string) (tempdb.Factory, error) {
+func newFactory(
+	ctx context.Context,
+	devURL string,
+	deferFunctionValidation bool,
+) (tempdb.Factory, error) {
+
 	devConfig, err := pgx.ParseConfig(devURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse dev_url: %w", err)
 	}
-	factory, err := tempdb.NewOnInstanceFactory(ctx, func(ctx context.Context, name string) (*sql.DB, error) {
-		cfg := devConfig.Copy()
-		cfg.Database = name
-		pool := stdlib.OpenDB(*cfg)
-		pool.SetMaxOpenConns(5)
-		if err := pool.PingContext(ctx); err != nil {
-			pool.Close()
-			return nil, err
-		}
-		return pool, nil
-	})
+
+	factory, err := tempdb.NewOnInstanceFactory(
+		ctx,
+		func(ctx context.Context, name string) (*sql.DB, error) {
+			cfg := devConfig.Copy()
+			cfg.Database = name
+
+			if deferFunctionValidation {
+				if cfg.RuntimeParams == nil {
+					cfg.RuntimeParams = make(map[string]string)
+				}
+
+				cfg.RuntimeParams["check_function_bodies"] = "off"
+			}
+
+			pool := stdlib.OpenDB(*cfg)
+			pool.SetMaxOpenConns(5)
+
+			if err := pool.PingContext(ctx); err != nil {
+				pool.Close()
+				return nil, err
+			}
+
+			return pool, nil
+		},
+	)
+
 	if err != nil {
-		return nil, fmt.Errorf("create temporary database factory: %w", err)
+		return nil, fmt.Errorf(
+			"create temporary database factory: %w",
+			err,
+		)
 	}
+
 	return factory, nil
 }
 
@@ -141,18 +178,56 @@ func (d *Differ) ReversePlan(ctx context.Context) (pgdiff.Plan, error) {
 	return pgdiff.Generate(ctx, pgdiff.DDLSchemaSource(d.DDL), d.current, opts...)
 }
 
-func Render(plan pgdiff.Plan) string {
+func Render(plan pgdiff.Plan, deferFunctionValidation bool) string {
 	var out strings.Builder
+
 	for i, stmt := range plan.Statements {
 		fmt.Fprintf(&out, "-- Statement %d\n", i+1)
+
 		for _, hazard := range stmt.Hazards {
-			fmt.Fprintf(&out, "-- Hazard %s: %s\n", hazard.Type, strings.ReplaceAll(hazard.Message, "\n", " "))
+			fmt.Fprintf(
+				&out,
+				"-- Hazard %s: %s\n",
+				hazard.Type,
+				strings.ReplaceAll(hazard.Message, "\n", " "),
+			)
 		}
-		fmt.Fprintf(&out, "SET statement_timeout = %d;\n", stmt.Timeout.Milliseconds())
-		fmt.Fprintf(&out, "SET lock_timeout = %d;\n", stmt.LockTimeout.Milliseconds())
+
+		fmt.Fprintf(
+			&out,
+			"SET statement_timeout = %d;\n",
+			stmt.Timeout.Milliseconds(),
+		)
+
+		fmt.Fprintf(
+			&out,
+			"SET lock_timeout = %d;\n",
+			stmt.LockTimeout.Milliseconds(),
+		)
+
+		ddl := strings.ToUpper(strings.TrimSpace(stmt.DDL))
+
+		isRoutine := strings.HasPrefix(ddl, "CREATE FUNCTION ") ||
+			strings.HasPrefix(ddl, "CREATE OR REPLACE FUNCTION ") ||
+			strings.HasPrefix(ddl, "CREATE PROCEDURE ") ||
+			strings.HasPrefix(ddl, "CREATE OR REPLACE PROCEDURE ")
+
+		deferValidation := deferFunctionValidation && isRoutine
+
+		if deferValidation {
+			out.WriteString("SET check_function_bodies = off;\n")
+		}
+
 		out.WriteString(stmt.ToSQL())
-		out.WriteString("\n\n")
+		out.WriteString("\n")
+
+		if deferValidation {
+			out.WriteString("RESET check_function_bodies;\n")
+		}
+
+		out.WriteString("\n")
 	}
+
 	return out.String()
 }
 

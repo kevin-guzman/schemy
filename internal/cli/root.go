@@ -61,7 +61,14 @@ func (a *app) diffCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			differ, err := schema.Open(cmd.Context(), env.URL, env.DevURL, env.Schema.Sources, env.HistoryTable)
+			differ, err := schema.Open(
+				cmd.Context(),
+				env.URL,
+				env.DevURL,
+				env.Schema.Sources,
+				env.HistoryTable,
+				env.Schema.DeferFunctionValidation,
+			)
 			if err != nil {
 				return err
 			}
@@ -74,7 +81,10 @@ func (a *app) diffCommand() *cobra.Command {
 				fmt.Fprintf(a.out, "Environment %s is in sync.\n", name)
 				return nil
 			}
-			fmt.Fprint(a.out, schema.Render(plan))
+			fmt.Fprint(a.out, schema.Render(
+				plan,
+				env.Schema.DeferFunctionValidation,
+			))
 			return nil
 		},
 	}
@@ -105,7 +115,13 @@ func (a *app) generateCommand() *cobra.Command {
 			for _, file := range files {
 				migrationSQL = append(migrationSQL, file.SQL)
 			}
-			differ, err := schema.OpenFromMigrations(cmd.Context(), env.DevURL, env.Schema.Sources, migrationSQL)
+			differ, err := schema.OpenFromMigrations(
+				cmd.Context(),
+				env.DevURL,
+				env.Schema.Sources,
+				migrationSQL,
+				env.Schema.DeferFunctionValidation,
+			)
 			if err != nil {
 				return err
 			}
@@ -131,12 +147,21 @@ func (a *app) generateCommand() *cobra.Command {
 			filename := version + "_" + name + ".sql"
 			upPath := filepath.Join(env.Migrations.Dir, filename)
 			downPath := filepath.Join(env.Migrations.DownDir, filename)
-			if err := writeNew(upPath, schema.Render(up)); err != nil {
+
+			if err := writeNew(
+				upPath,
+				schema.Render(up, env.Schema.DeferFunctionValidation),
+			); err != nil {
 				return err
 			}
-			if err := writeNew(downPath, schema.Render(down)); err != nil {
+
+			if err := writeNew(
+				downPath,
+				schema.Render(down, env.Schema.DeferFunctionValidation),
+			); err != nil {
 				return err
 			}
+
 			if err := migrate.WriteAtlasSum(env.Migrations.Dir); err != nil {
 				return err
 			}

@@ -28,7 +28,11 @@ type app struct {
 }
 
 func New() *cobra.Command {
-	a := &app{out: os.Stdout}
+	return newCommand(os.Stdout)
+}
+
+func newCommand(output io.Writer) *cobra.Command {
+	a := &app{out: output}
 	root := &cobra.Command{
 		Use:           "schemy",
 		Short:         "Declarative PostgreSQL schema migrations",
@@ -36,11 +40,23 @@ func New() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.SetOut(output)
 	root.SetVersionTemplate("schemy {{.Version}}\n")
 	root.PersistentFlags().StringVarP(&a.configPath, "config", "c", config.DefaultFile, "configuration file")
 	root.PersistentFlags().StringVarP(&a.envName, "env", "e", "", "configured environment")
-	root.AddCommand(a.initCommand(), a.diffCommand(), a.generateCommand(), a.upCommand(), a.downCommand(), a.statusCommand(), a.validateCommand(), a.baselineCommand())
+	root.AddCommand(a.versionCommand(), a.initCommand(), a.diffCommand(), a.generateCommand(), a.upCommand(), a.downCommand(), a.statusCommand(), a.validateCommand(), a.baselineCommand())
 	return root
+}
+
+func (a *app) versionCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the schemy version",
+		Args:  cobra.NoArgs,
+		Run: func(_ *cobra.Command, _ []string) {
+			fmt.Fprintf(a.out, "schemy %s\n", buildinfo.Version)
+		},
+	}
 }
 
 func (a *app) initCommand() *cobra.Command {

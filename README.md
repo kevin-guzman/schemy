@@ -4,6 +4,38 @@
 
 Spanish documentation: [README.es.md](README.es.md)
 
+## Quick install
+
+Install the latest release on Linux or macOS (`amd64` and `arm64`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kevin-guzman/schemy/main/install.sh | sh
+```
+
+The installer verifies the downloaded archive against the release's `checksums.txt`. Root installs default to `/usr/local/bin`; unprivileged installs default to `$HOME/.local/bin`. A version or destination can be selected explicitly:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kevin-guzman/schemy/main/install.sh -o install-schemy.sh
+SCHEMY_VERSION=v0.2.1 SCHEMY_INSTALL_DIR="$HOME/.local/bin" sh install-schemy.sh
+rm install-schemy.sh
+```
+
+For Docker, install `curl`, `tar`, and CA certificates in the image first:
+
+```dockerfile
+FROM alpine:3.23
+
+ARG SCHEMY_VERSION=latest
+
+RUN apk add --no-cache ca-certificates curl tar \
+    && curl -fsSL https://raw.githubusercontent.com/kevin-guzman/schemy/main/install.sh -o /tmp/install-schemy.sh \
+    && SCHEMY_VERSION="$SCHEMY_VERSION" SCHEMY_INSTALL_DIR=/usr/local/bin sh /tmp/install-schemy.sh \
+    && rm /tmp/install-schemy.sh \
+    && schemy --version
+```
+
+`latest` is resolved when that Docker layer is built. Docker may reuse its cache on later builds; use a pinned version for reproducible production images, or rebuild with `--no-cache` when intentionally tracking the latest release.
+
 ## Features
 
 - YAML configuration with multiple environments.
@@ -104,6 +136,10 @@ Environment variables in the `${VARIABLE}` form are expanded when the configurat
 ## Commands
 
 ```bash
+# Print the installed version (both forms are equivalent).
+schemy version
+schemy --version
+
 # Create the initial configuration and directories.
 schemy init
 

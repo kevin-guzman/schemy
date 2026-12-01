@@ -4,6 +4,38 @@
 
 Documentación en inglés: [README.md](README.md)
 
+## Instalación rápida
+
+Instala el último release en Linux o macOS (`amd64` y `arm64`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kevin-guzman/schemy/main/install.sh | sh
+```
+
+El instalador verifica el archivo descargado contra `checksums.txt` del release. Como root instala por defecto en `/usr/local/bin`; sin privilegios usa `$HOME/.local/bin`. También puedes fijar la versión y el destino:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kevin-guzman/schemy/main/install.sh -o install-schemy.sh
+SCHEMY_VERSION=v0.2.1 SCHEMY_INSTALL_DIR="$HOME/.local/bin" sh install-schemy.sh
+rm install-schemy.sh
+```
+
+Ejemplo para un Dockerfile basado en Alpine:
+
+```dockerfile
+FROM alpine:3.23
+
+ARG SCHEMY_VERSION=latest
+
+RUN apk add --no-cache ca-certificates curl tar \
+    && curl -fsSL https://raw.githubusercontent.com/kevin-guzman/schemy/main/install.sh -o /tmp/install-schemy.sh \
+    && SCHEMY_VERSION="$SCHEMY_VERSION" SCHEMY_INSTALL_DIR=/usr/local/bin sh /tmp/install-schemy.sh \
+    && rm /tmp/install-schemy.sh \
+    && schemy --version
+```
+
+`latest` se resuelve al construir esa capa. Docker puede reutilizar su caché en builds posteriores; fija una versión para imágenes de producción reproducibles o usa `--no-cache` cuando quieras actualizar intencionalmente al último release.
+
 ## Estado
 
 La primera versión incluye:
@@ -125,6 +157,10 @@ Las rutas relativas se resuelven desde la ubicación del YAML. Los elementos de 
 ## Flujo de trabajo
 
 ```bash
+# Muestra la versión instalada; ambas formas son equivalentes.
+schemy version
+schemy --version
+
 # Compara la base local real con los esquemas declarados.
 schemy diff --env local
 

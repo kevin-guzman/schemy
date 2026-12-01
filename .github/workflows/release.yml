@@ -42,6 +42,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Verify installer syntax
+        run: sh -n install.sh
+
   github-release:
     name: GitHub Release
     needs: verify

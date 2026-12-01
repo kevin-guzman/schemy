@@ -179,3 +179,23 @@ schemy validate --env runtime
 - Las migraciones se ejecutan en orden lexicográfico de versión.
 - Un checksum aplicado que ya no coincide detiene `up` y `validate`.
 - Los planes conservan `statement_timeout`, `lock_timeout` y advertencias de riesgo producidas por `pg-schema-diff`.
+
+## Publicar un release
+
+Los releases se crean a partir de tags con versión semántica. Primero publica el commit y después el tag:
+
+```bash
+git push origin main
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
+```
+
+El workflow de GitHub Actions:
+
+- valida dependencias, pruebas y `go vet`;
+- crea un GitHub Release con archivos para Linux, macOS y Windows en AMD64 y ARM64;
+- adjunta `checksums.txt` con hashes SHA-256;
+- genera las notas del release desde el historial de GitHub;
+- publica imágenes `linux/amd64` y `linux/arm64` en `ghcr.io/kevin-guzman/schemy`.
+
+Usa un tag nuevo para cada intento. No muevas ni reutilices un tag de versión ya publicado.

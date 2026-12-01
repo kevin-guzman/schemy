@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kevin-guzman/schemy/internal/buildinfo"
 	"github.com/kevin-guzman/schemy/internal/config"
 	"github.com/kevin-guzman/schemy/internal/migrate"
 	"github.com/kevin-guzman/schemy/internal/schema"
@@ -29,9 +30,11 @@ func New() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "schemy",
 		Short:         "Declarative PostgreSQL schema migrations",
+		Version:       buildinfo.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.SetVersionTemplate("schemy {{.Version}}\n")
 	root.PersistentFlags().StringVarP(&a.configPath, "config", "c", config.DefaultFile, "configuration file")
 	root.PersistentFlags().StringVarP(&a.envName, "env", "e", "", "configured environment")
 	root.AddCommand(a.initCommand(), a.diffCommand(), a.generateCommand(), a.upCommand(), a.downCommand(), a.statusCommand(), a.validateCommand(), a.baselineCommand())

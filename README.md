@@ -177,3 +177,23 @@ For Atlas migrations created before adopting `schemy`, `up`, `status`, `validate
 - A changed checksum for an applied migration causes `up` and `validate` to fail.
 - Plans retain the statement timeout, lock timeout, and hazard information produced by `pg-schema-diff`.
 - The `schemy` history schema is excluded from declarative schema comparisons.
+
+## Publishing a release
+
+Releases are created from semantic version tags. Push the commit first and the tag second:
+
+```bash
+git push origin main
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
+```
+
+The GitHub Actions release workflow will:
+
+- verify dependencies, tests, and `go vet`;
+- create a GitHub Release with Linux, macOS, and Windows archives for AMD64 and ARM64;
+- attach a SHA-256 `checksums.txt` file;
+- generate release notes from GitHub history;
+- publish `linux/amd64` and `linux/arm64` images to `ghcr.io/kevin-guzman/schemy`.
+
+Use a new tag for every attempt. Do not move or reuse a published version tag.

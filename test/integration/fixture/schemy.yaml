@@ -1,0 +1,25 @@
+version: 1
+default_environment: local
+
+environments:
+  local:
+    url: ${DATABASE_URL}
+    dev_url: ${DEV_DATABASE_URL}
+    schema:
+      dir: schema
+      sources:
+        - contact.sql
+    migrations:
+      dir: migrations
+      down_dir: .schemy/down
+    history_table: schemy.migrations
+    post_generate:
+      command: "true"
+
+  runtime:
+    url: ${DATABASE_URL}
+    migrations:
+      dir: migrations
+      down_dir: .schemy/down
+    history_table: schemy.migrations
+

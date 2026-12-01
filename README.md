@@ -12,6 +12,8 @@ Spanish documentation: [README.es.md](README.es.md)
 - SQL execution using `pgx`.
 - Atlas-compatible migration names and `atlas.sum` files.
 - SHA-256 checksums stored in PostgreSQL.
+- Database-scoped advisory locking for `up`, `down`, and `baseline`.
+- Atomic transactional migrations and resumable non-transactional migrations.
 - Automatically generated rollback migrations.
 - Optional command executed after migration generation, such as `sqlc generate`.
 - Temporary development databases used to reconstruct migration state.
@@ -124,7 +126,7 @@ schemy status --env runtime
 schemy validate --env runtime
 
 # Adopt an existing database without executing migration SQL.
-schemy baseline --env runtime
+schemy baseline --to 20261130235959 --env runtime
 ```
 
 ## Migration generation
@@ -143,7 +145,7 @@ The rollback migration is stored separately so Atlas does not accidentally execu
 .schemy/down/20261130235959_add_phone.sql
 ```
 
-After generation, `schemy` updates `atlas.sum` using Atlas' cumulative checksum format.
+After generation, `schemy` updates `atlas.sum` using Atlas' cumulative checksum format. The forward migration, rollback, and new `atlas.sum` are first written to staging files. Schemy runs `post_generate` before publishing any of them and refuses to overwrite a migration or rollback that appeared in the meantime. If the external command fails or does not exist, Schemy removes its staging files and leaves its published artifacts unchanged. Changes made elsewhere by the external command cannot be rolled back and may remain; the returned error calls this out explicitly.
 
 ## Migrating an existing Atlas project
 
@@ -162,11 +164,11 @@ Environment local is in sync.
 Then register the existing migrations without executing their SQL:
 
 ```bash
-schemy baseline --env runtime
+schemy baseline --to 20261130235959 --env runtime
 schemy validate --env runtime
 ```
 
-`baseline` creates and populates `schemy.migrations`. It does not execute the migration files and does not remove or modify Atlas' history table. Do not run `baseline` until the schema diff is clean, because the command assumes every local migration is already represented in the database.
+`baseline --to` creates and populates `schemy.migrations` through the exact version provided. It does not execute the migration files and does not remove or modify Atlas' history table. Do not run `baseline` until the schema diff is clean, because the command assumes every recorded local migration is already represented in the database.
 
 For Atlas migrations created before adopting `schemy`, `up`, `status`, `validate`, and `baseline` work directly. Rolling back one of those migrations requires manually adding its corresponding file under `.schemy/down`.
 
@@ -177,6 +179,45 @@ For Atlas migrations created before adopting `schemy`, `up`, `status`, `validate
 - A changed checksum for an applied migration causes `up` and `validate` to fail.
 - Plans retain the statement timeout, lock timeout, and hazard information produced by `pg-schema-diff`.
 - The `schemy` history schema is excluded from declarative schema comparisons.
+
+### Concurrency and transactional guarantees
+
+`up`, `down`, and `baseline` acquire a session-level PostgreSQL advisory lock and retain the same database connection until the operation finishes. PostgreSQL already scopes advisory locks to a database; Schemy derives the signed 64-bit key deterministically from the configured `history_table` with SHA-256. Thus separate databases and separate history tables do not block each other. A second `up` waits for the first one and then reloads history, normally reporting zero applied migrations. The lock is released with a bounded cleanup context even when SQL or the caller's context fails.
+
+A migration without PostgreSQL operations forbidden in a transaction block runs all of its statements and inserts its history row in one transaction. Failure of any statement, history insertion, or commit leaves neither schema changes nor an applied record. Generated `statement_timeout`, `lock_timeout`, and `check_function_bodies` settings run on the same connection and are reset before it returns to the pool. Manual SQL files remain supported and execute as one transactional body.
+
+### Non-transactional operations and execution state
+
+If a generated migration contains `CREATE INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY`, PostgreSQL cannot execute the whole migration in a transaction. Schemy switches that migration to checkpointed execution:
+
+- it records `running` before a statement, `failed` plus the PostgreSQL error on a controlled failure, and the completed-statement count after each success;
+- a retry of `failed` resumes at the first incomplete statement instead of repeating completed DDL;
+- the migration becomes `applied` only after every statement succeeds;
+- `status` exposes progress such as `failed(1/2)`, and `validate` rejects every partial state;
+- an old checksum mismatch and an existing-object collision remain hard errors and are never treated as success.
+
+For another PostgreSQL command that must run outside a transaction, add `-- schemy:nontransactional` on its own line. Use `-- Statement N` markers when the file has multiple commands so each one gets an independent checkpoint. Without the directive, an unrecognized non-transactional command is attempted inside the atomic transaction and PostgreSQL rejects it without retaining earlier changes.
+
+There is an unavoidable crash window between PostgreSQL committing a non-transactional statement and Schemy saving its checkpoint. Such a row remains `running`; Schemy treats it as ambiguous and refuses to rerun it blindly. An operator must inspect PostgreSQL and reconcile that statement. Some failed concurrent-index builds can also leave an invalid index that PostgreSQL requires the operator to drop before retrying. These limitations do not apply to transactional migrations.
+
+The history table is upgraded automatically and idempotently. Existing columns and rows remain compatible; Schemy adds `status`, `direction`, `completed_statements`, `total_statements`, `current_statement`, `error`, and `updated_at`. Existing applied rows become `applied`, existing baseline rows become `baseline`, and an absent row represents `pending`.
+
+## PostgreSQL 18 integration test
+
+The reproducible test creates a clean PostgreSQL 18 volume, exercises generation, `atlas.sum`, `up`, `down`, `status`, `validate`, `diff`, concurrent runners, transactional rollback, and non-transactional recovery, and always removes its container and volume:
+
+```bash
+./test/integration/run.sh
+```
+
+The Compose service is also available directly on port `55432`:
+
+```bash
+docker compose -f test/integration/docker-compose.yml up -d --wait
+export DATABASE_URL='postgres://postgres:postgres@localhost:55432/schemy_test?sslmode=disable'
+export DEV_DATABASE_URL='postgres://postgres:postgres@localhost:55432/postgres?sslmode=disable'
+docker compose -f test/integration/docker-compose.yml down -v
+```
 
 ## Publishing a release
 

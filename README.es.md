@@ -19,6 +19,8 @@ La primera versión incluye:
 - entornos, fuentes ordenadas, directorios y comando posterior configurables en YAML
 - generación y validación de `atlas.sum`
 - migraciones Atlas existentes con nombres `<version>_<nombre>.sql`
+- bloqueo advisory por base de datos para `up`, `down` y `baseline`
+- migraciones transaccionales atómicas y migraciones no transaccionales reanudables
 
 ## Declarar schemy como herramienta del proyecto
 
@@ -137,6 +139,9 @@ schemy down --env runtime
 
 schemy status --env runtime
 schemy validate --env runtime
+
+# Registra hasta una versión exacta sin ejecutar SQL.
+schemy baseline --to 20261130235959 --env runtime
 ```
 
 `generate` no usa el estado mutable de `url` como punto de partida: reproduce todas las migraciones en una base temporal creada sobre `dev_url`, y compara el resultado con `schema.sources`. Esto evita generar una migración incompleta porque una base local tenga cambios manuales.
@@ -149,7 +154,7 @@ El archivo ascendente se guarda como:
 migrations/20261130235959_add_phone.sql
 ```
 
-Después de generar, `schemy` reescribe `migrations/atlas.sum` usando el mismo formato y algoritmo acumulativo de Atlas. Por eso Atlas puede seguir leyendo el directorio.
+Después de generar, `schemy` reescribe `migrations/atlas.sum` usando el mismo formato y algoritmo acumulativo de Atlas. Por eso Atlas puede seguir leyendo el directorio. La migración, el rollback y el nuevo `atlas.sum` se preparan primero en archivos temporales. `post_generate` se ejecuta antes de publicarlos; si falla o no existe, Schemy elimina sus temporales y no cambia sus artefactos publicados. Schemy tampoco sobrescribe una migración o rollback que haya aparecido mientras se ejecutaba el comando. Los cambios externos hechos por `post_generate` no se pueden revertir y pueden permanecer; el error lo indica explícitamente.
 
 El reverso se guarda fuera de ese directorio:
 
@@ -167,11 +172,11 @@ La adopción no ejecuta de nuevo las migraciones ni elimina el historial de Atla
 schemy diff --env local
 # Debe responder: Environment local is in sync.
 
-schemy baseline --env runtime
+schemy baseline --to 20261130235959 --env runtime
 schemy validate --env runtime
 ```
 
-`baseline` registra los archivos actuales sin ejecutar su SQL. El historial vive por defecto en `schemy.migrations`, esquema que se excluye de la comparación declarativa. La tabla de Atlas se conserva, pero `schemy` no la consulta ni la modifica. No ejecutes `baseline` hasta comprobar el `diff`: por definición, el comando confía en que todas las migraciones locales ya están representadas en la base.
+`baseline --to` registra los archivos hasta la versión exacta indicada sin ejecutar su SQL. El historial vive por defecto en `schemy.migrations`, esquema que se excluye de la comparación declarativa. La tabla de Atlas se conserva, pero `schemy` no la consulta ni la modifica. No ejecutes `baseline` hasta comprobar el `diff`: por definición, el comando confía en que todas las migraciones registradas ya están representadas en la base.
 
 ## Notas operativas
 
@@ -179,6 +184,38 @@ schemy validate --env runtime
 - Las migraciones se ejecutan en orden lexicográfico de versión.
 - Un checksum aplicado que ya no coincide detiene `up` y `validate`.
 - Los planes conservan `statement_timeout`, `lock_timeout` y advertencias de riesgo producidas por `pg-schema-diff`.
+
+### Concurrencia y atomicidad
+
+`up`, `down` y `baseline` mantienen un advisory lock de sesión durante toda la operación y usan la misma conexión. PostgreSQL aísla estos locks por base de datos; Schemy deriva de forma determinista la clave de 64 bits desde `history_table` mediante SHA-256. Distintas bases o tablas de historial no se bloquean entre sí. Un segundo `up` espera, vuelve a leer el historial y normalmente termina aplicando cero migraciones. El lock se libera incluso cuando falla el SQL o se cancela el contexto.
+
+Una migración sin operaciones prohibidas dentro de una transacción ejecuta todos sus statements y registra el historial en una sola transacción. Si falla cualquier statement, la inserción del historial o el commit, no queda ningún cambio del esquema ni registro aplicado. Los timeouts y `check_function_bodies` generados se conservan y después se restauran en la conexión. Los archivos SQL manuales continúan soportados como un cuerpo transaccional.
+
+### SQL no transaccional y estados
+
+Cuando una migración generada contiene `CREATE INDEX CONCURRENTLY` o `DROP INDEX CONCURRENTLY`, Schemy cambia automáticamente a ejecución con checkpoints:
+
+- registra `running` antes del statement y `failed` con el error de PostgreSQL ante un fallo controlado;
+- guarda cuántos statements terminaron y un reintento continúa en el primero incompleto;
+- solo registra `applied` cuando todos terminan;
+- `status` muestra estados como `failed(1/2)` y `validate` rechaza cualquier estado parcial;
+- un checksum modificado o una colisión con un objeto diferente siguen siendo errores; nunca se ignoran.
+
+Para otro comando de PostgreSQL que deba ejecutarse fuera de una transacción, agrega `-- schemy:nontransactional` en una línea propia. Si el archivo contiene varios comandos, usa marcadores `-- Statement N` para que cada uno tenga su checkpoint. Sin la directiva, un comando no transaccional no reconocido se intenta dentro de la transacción atómica y PostgreSQL lo rechaza sin conservar cambios anteriores.
+
+Existe una ventana inevitable si el proceso muere después de que PostgreSQL confirma una operación no transaccional pero antes de guardar el checkpoint. El registro queda `running` y Schemy se niega a repetirlo a ciegas: hay que inspeccionar PostgreSQL y reconciliar ese statement. Además, algunos fallos de índices concurrentes dejan un índice inválido que PostgreSQL exige eliminar antes del reintento. Estas limitaciones no afectan las migraciones transaccionales.
+
+La tabla de historial evoluciona automática e idempotentemente. A instalaciones existentes se agregan `status`, `direction`, `completed_statements`, `total_statements`, `current_statement`, `error` y `updated_at`. Los registros anteriores conservan `applied` o `baseline`; la ausencia de registro significa `pending`.
+
+## Integración con PostgreSQL 18
+
+El script reproducible levanta una base limpia, prueba generación, `atlas.sum`, `up`, `down`, `status`, `validate`, `diff`, concurrencia, rollback transaccional y reanudación no transaccional, y siempre elimina contenedor y volumen:
+
+```bash
+./test/integration/run.sh
+```
+
+El servicio de Compose publica PostgreSQL en el puerto `55432`.
 
 ## Publicar un release
 

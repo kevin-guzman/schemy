@@ -289,26 +289,62 @@ func (a *app) validateCommand() *cobra.Command {
 }
 
 func (a *app) baselineCommand() *cobra.Command {
-	return &cobra.Command{
+	var toVersion string
+
+	cmd := &cobra.Command{
 		Use:   "baseline",
-		Short: "Mark all local migrations as the existing database baseline",
+		Short: "Mark existing migrations as applied up to a version",
+		Long: `Register migrations up to and including the specified
+version as already applied, without executing their SQL.
+
+Use this command only when the database already contains
+the changes introduced by those migrations.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if toVersion == "" {
+				return fmt.Errorf(
+					"--to is required; specify the last applied migration version",
+				)
+			}
+
 			runner, env, err := a.runner(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer runner.Close()
-			if err := migrate.ValidateAtlasSum(env.Migrations.Dir); err != nil {
+
+			if err := migrate.ValidateAtlasSum(
+				env.Migrations.Dir,
+			); err != nil {
 				return err
 			}
-			count, err := runner.Baseline(cmd.Context())
+
+			count, err := runner.BaselineTo(
+				cmd.Context(),
+				toVersion,
+			)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(a.out, "Baselined %d migration(s).\n", count)
+
+			fmt.Fprintf(
+				a.out,
+				"Baselined %d migration(s) through version %s.\n",
+				count,
+				toVersion,
+			)
+
 			return nil
 		},
 	}
+
+	cmd.Flags().StringVar(
+		&toVersion,
+		"to",
+		"",
+		"Last migration version to mark as applied (inclusive)",
+	)
+
+	return cmd
 }
 
 func (a *app) environment() (*config.Config, config.Environment, string, error) {

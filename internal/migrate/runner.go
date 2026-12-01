@@ -218,3 +218,103 @@ func (r *Runner) Baseline(ctx context.Context) (int, error) {
 	}
 	return count, nil
 }
+
+func (r *Runner) BaselineTo(
+	ctx context.Context,
+	toVersion string,
+) (int, error) {
+	if toVersion == "" {
+		return 0, fmt.Errorf("baseline target version is required")
+	}
+
+	files, err := LoadFiles(r.Directory)
+	if err != nil {
+		return 0, err
+	}
+
+	// Require an exact migration version.
+	targetIndex := -1
+	for i, file := range files {
+		if file.Version == toVersion {
+			targetIndex = i
+			break
+		}
+	}
+
+	if targetIndex == -1 {
+		return 0, fmt.Errorf(
+			"migration version %q not found",
+			toVersion,
+		)
+	}
+
+	// Validate previously recorded checksums.
+	if err := r.Validate(ctx); err != nil {
+		return 0, fmt.Errorf(
+			"validate migration history: %w",
+			err,
+		)
+	}
+
+	// Do not baseline behind an already applied version.
+	applied, err := r.Applied(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	for _, item := range applied {
+		if item.Version > toVersion {
+			return 0, fmt.Errorf(
+				"migration %s is already recorded after baseline target %s",
+				item.Version,
+				toVersion,
+			)
+		}
+	}
+
+	// Register the baseline atomically.
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	query := fmt.Sprintf(`
+        INSERT INTO %s
+            (version, name, checksum, baseline)
+        VALUES ($1, $2, $3, true)
+        ON CONFLICT (version) DO NOTHING
+    `, r.historySQL)
+
+	count := 0
+
+	for _, file := range files[:targetIndex+1] {
+		result, err := tx.ExecContext(
+			ctx,
+			query,
+			file.Version,
+			file.Name,
+			file.Checksum,
+		)
+		if err != nil {
+			return 0, fmt.Errorf(
+				"baseline %s: %w",
+				file.Version,
+				err,
+			)
+		}
+
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+
+		count += int(affected)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}

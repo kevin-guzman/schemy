@@ -32,3 +32,5 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
+
+replace github.com/stripe/pg-schema-diff => github.com/cocreiamo/pg-schema-diff v1.0.10-0.20260910161703-e6f5a49d3289

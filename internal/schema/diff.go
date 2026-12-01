@@ -55,9 +55,23 @@ func Open(
 		db.Close()
 		return nil, err
 	}
-	d := &Differ{DB: db, Factory: factory, DDL: ddl, current: pgdiff.DBSchemaSource(db)}
+	d := &Differ{
+		DB:      db,
+		Factory: factory,
+		DDL:     ddl,
+		current: pgdiff.DBSchemaSource(db),
+	}
+
+	d.Options = append(
+		d.Options,
+		pgdiff.WithExcludeSchemas("atlas_schema_revisions"),
+	)
+
 	if parts := strings.Split(historyTable, "."); len(parts) == 2 {
-		d.Options = append(d.Options, pgdiff.WithExcludeSchemas(parts[0]))
+		d.Options = append(
+			d.Options,
+			pgdiff.WithExcludeSchemas(parts[0]),
+		)
 	}
 	return d, nil
 }
@@ -100,7 +114,15 @@ func OpenFromMigrations(
 		DDL:           ddl,
 		current:       pgdiff.DBSchemaSource(base.ConnPool),
 		temporaryBase: base,
-		Options:       []pgdiff.PlanOpt{pgdiff.WithGetSchemaOpts(base.ExcludeMetadataOptions...)},
+		Options: []pgdiff.PlanOpt{
+			pgdiff.WithGetSchemaOpts(
+				base.ExcludeMetadataOptions...,
+			),
+			pgdiff.WithExcludeSchemas(
+				"atlas_schema_revisions",
+				"schemy",
+			),
+		},
 	}, nil
 }
 

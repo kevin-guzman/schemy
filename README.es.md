@@ -48,6 +48,7 @@ La primera versión incluye:
 - `schemy status`
 - `schemy validate`
 - `schemy baseline`
+- `schemy clone` y `schemy clone setup`
 - entornos, fuentes ordenadas, directorios y comando posterior configurables en YAML
 - generación y validación de `atlas.sum`
 - migraciones Atlas existentes con nombres `<version>_<nombre>.sql`
@@ -153,6 +154,30 @@ environments:
 ```
 
 Las rutas relativas se resuelven desde la ubicación del YAML. Los elementos de `schema.sources` se resuelven desde `schema.dir`; si no se define `dir`, conservan el comportamiento anterior y se resuelven desde el YAML. También se acepta `source_dir` como alias explícito de `dir`. Una fuente puede ser un archivo o un directorio; dentro de un directorio, los `.sql` se leen en orden lexicográfico. Las variables `${VAR}` se expanden desde el entorno.
+
+### Clonar datos entre ambientes
+
+La primera versión de clonación copia todas las tablas de usuario del ambiente origen. El esquema debe existir previamente en el destino y tener las mismas columnas. Crea el perfil interactivamente:
+
+```bash
+schemy clone setup development
+```
+
+Esto agrega una configuración equivalente a:
+
+```yaml
+clones:
+  development:
+    from: runtime
+    to: local
+    mode: replace # también puede ser append
+    tables:
+      all: true
+```
+
+Después ejecuta `schemy clone development`. `replace` pide confirmación, vacía las tablas destino sin usar `CASCADE`, copia los datos con `COPY` y actualiza sus secuencias. En automatizaciones se puede confirmar con `--yes`. `append` conserva las filas existentes y agrega las del origen.
+
+La copia usa una instantánea consistente del origen y una transacción en el destino. Las tablas se ordenan por sus foreign keys; los ciclos entre tablas se rechazan por ahora. Los esquemas internos `pg_*`, `information_schema`, `schemy` y `atlas_schema_revisions` no se copian.
 
 ## Flujo de trabajo
 

@@ -44,7 +44,7 @@ func newCommand(output io.Writer) *cobra.Command {
 	root.SetVersionTemplate("schemy {{.Version}}\n")
 	root.PersistentFlags().StringVarP(&a.configPath, "config", "c", config.DefaultFile, "configuration file")
 	root.PersistentFlags().StringVarP(&a.envName, "env", "e", "", "configured environment")
-	root.AddCommand(a.versionCommand(), a.initCommand(), a.diffCommand(), a.generateCommand(), a.upCommand(), a.downCommand(), a.statusCommand(), a.validateCommand(), a.baselineCommand())
+	root.AddCommand(a.versionCommand(), a.initCommand(), a.diffCommand(), a.generateCommand(), a.upCommand(), a.downCommand(), a.statusCommand(), a.validateCommand(), a.baselineCommand(), a.cloneCommand())
 	return root
 }
 

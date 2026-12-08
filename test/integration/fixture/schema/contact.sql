@@ -1,5 +1,5 @@
 CREATE TABLE contact (
-    id bigint PRIMARY KEY,
+    id bigserial PRIMARY KEY,
     email text NOT NULL
 );
 

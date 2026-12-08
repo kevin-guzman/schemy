@@ -17,6 +17,7 @@ cp -R "$root/test/integration/fixture/." "$project/"
 
 export DATABASE_URL='postgres://postgres:postgres@localhost:55432/schemy_test?sslmode=disable'
 export DEV_DATABASE_URL='postgres://postgres:postgres@localhost:55432/postgres?sslmode=disable'
+export CLONE_TARGET_DATABASE_URL='postgres://postgres:postgres@localhost:55432/schemy_clone_target?sslmode=disable'
 export SCHEMY_TEST_DATABASE_URL="$DATABASE_URL"
 export GOCACHE="${TMPDIR:-/tmp}/schemy-go-cache"
 
@@ -27,6 +28,11 @@ schemy() {
 psql_test() {
   docker compose -f "$compose" exec -T postgres \
     psql -v ON_ERROR_STOP=1 -U postgres -d schemy_test "$@"
+}
+
+psql_clone_target() {
+  docker compose -f "$compose" exec -T postgres \
+    psql -v ON_ERROR_STOP=1 -U postgres -d schemy_clone_target "$@"
 }
 
 update_sum() {
@@ -40,6 +46,26 @@ grep -F $'applied\t20260101000000\tinit' "$project/status.out"
 schemy validate --env runtime
 schemy diff --env local | grep -F 'is in sync.'
 schemy up --env runtime | grep -F 'Applied 0 migration(s).'
+if schemy clone integration_same_database 2>"$project/same-database.err"; then
+  echo 'same-database clone unexpectedly succeeded' >&2
+  exit 1
+fi
+grep -F 'source and target resolve to the same PostgreSQL database' "$project/same-database.err"
+
+docker compose -f "$compose" exec -T postgres createdb -U postgres schemy_clone_target
+psql_clone_target <"$project/migrations/20260101000000_init.sql"
+psql_test -c "INSERT INTO contact (id, email) VALUES (1, 'one@example.com'), (2, 'two@example.com')"
+psql_clone_target -c "INSERT INTO contact (id, email) VALUES (99, 'stale@example.com')"
+schemy clone integration_replace --yes | grep -F 'Cloned 2 row(s) successfully.'
+clone_ids=$(psql_clone_target -Atc "SELECT string_agg(id::text, ',' ORDER BY id) FROM contact")
+test "$clone_ids" = '1,2'
+test "$(psql_clone_target -Atqc "INSERT INTO contact (email) VALUES ('sequence@example.com') RETURNING id")" = '3'
+psql_clone_target -c 'TRUNCATE contact'
+psql_clone_target -c "INSERT INTO contact (id, email) VALUES (99, 'local@example.com')"
+schemy clone integration_append | grep -F 'Cloned 2 row(s) successfully.'
+clone_ids=$(psql_clone_target -Atc "SELECT string_agg(id::text, ',' ORDER BY id) FROM contact")
+test "$clone_ids" = '1,2,99'
+test "$(psql_clone_target -Atqc "INSERT INTO contact (email) VALUES ('sequence@example.com') RETURNING id")" = '100'
 
 perl -0pi -e 's/email text NOT NULL/email text NOT NULL,\n    schemy_generated_probe text/' "$project/schema/contact.sql"
 schemy generate add_generated_probe --env local

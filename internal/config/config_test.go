@@ -71,3 +71,40 @@ environments:
 		t.Fatalf("source = %q, want %q", got, want)
 	}
 }
+
+func TestCloneConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, DefaultFile)
+	if err := os.WriteFile(path, []byte(`version: 1
+environments:
+  remote:
+    url: ${SCHEMY_REMOTE_URL}
+  local:
+    url: ${SCHEMY_LOCAL_URL}
+clones:
+  development:
+    from: remote
+    to: local
+    mode: append
+    tables:
+      all: true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SCHEMY_REMOTE_URL", "postgres://remote")
+	t.Setenv("SCHEMY_LOCAL_URL", "postgres://local")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, source, target, err := cfg.Clone("development")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clone.Mode != "append" || !clone.Tables.All {
+		t.Fatalf("unexpected clone: %#v", clone)
+	}
+	if source.URL != "postgres://remote" || target.URL != "postgres://local" {
+		t.Fatalf("unexpected URLs: %s -> %s", source.URL, target.URL)
+	}
+}

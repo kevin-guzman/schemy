@@ -23,3 +23,26 @@ environments:
       down_dir: .schemy/down
     history_table: schemy.migrations
 
+  clone_target:
+    url: ${CLONE_TARGET_DATABASE_URL}
+
+clones:
+  integration_replace:
+    from: runtime
+    to: clone_target
+    mode: replace
+    tables:
+      all: true
+  integration_append:
+    from: runtime
+    to: clone_target
+    mode: append
+    tables:
+      all: true
+  integration_same_database:
+    from: runtime
+    to: local
+    mode: append
+    tables:
+      all: true
+

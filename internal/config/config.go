@@ -16,6 +16,7 @@ type Config struct {
 	Version            int                    `yaml:"version"`
 	DefaultEnvironment string                 `yaml:"default_environment"`
 	Environments       map[string]Environment `yaml:"environments"`
+	Clones             map[string]Clone       `yaml:"clones"`
 	root               string
 }
 
@@ -44,6 +45,17 @@ type Migrations struct {
 
 type PostGenerate struct {
 	Command string `yaml:"command"`
+}
+
+type Clone struct {
+	From   string      `yaml:"from"`
+	To     string      `yaml:"to"`
+	Mode   string      `yaml:"mode"`
+	Tables CloneTables `yaml:"tables"`
+}
+
+type CloneTables struct {
+	All bool `yaml:"all"`
 }
 
 func Load(path string) (*Config, error) {
@@ -112,6 +124,40 @@ func (c *Config) Environment(name string) (Environment, string, error) {
 		}
 	}
 	return env, name, nil
+}
+
+func (c *Config) Clone(name string) (Clone, Environment, Environment, error) {
+	clone, ok := c.Clones[name]
+	if !ok {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q is not configured", name)
+	}
+	if clone.From == "" || clone.To == "" {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q must define from and to environments", name)
+	}
+	if clone.From == clone.To {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q must use different source and target environments", name)
+	}
+	if clone.Mode == "" {
+		clone.Mode = "replace"
+	}
+	if clone.Mode != "replace" && clone.Mode != "append" {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q has unsupported mode %q; use replace or append", name, clone.Mode)
+	}
+	if !clone.Tables.All {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q must set tables.all: true; table selection is not supported yet", name)
+	}
+	source, _, err := c.Environment(clone.From)
+	if err != nil {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q source: %w", name, err)
+	}
+	target, _, err := c.Environment(clone.To)
+	if err != nil {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q target: %w", name, err)
+	}
+	if source.URL == "" || target.URL == "" {
+		return Clone{}, Environment{}, Environment{}, fmt.Errorf("clone %q source and target environments must define url", name)
+	}
+	return clone, source, target, nil
 }
 
 func (c *Config) resolve(path string) string {

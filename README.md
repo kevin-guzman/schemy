@@ -49,6 +49,7 @@ RUN apk add --no-cache ca-certificates curl tar \
 - Automatically generated rollback migrations.
 - Optional command executed after migration generation, such as `sqlc generate`.
 - Temporary development databases used to reconstruct migration state.
+- All-table data cloning between configured environments in `replace` or `append` mode.
 
 ## Declare schemy as a project tool
 
@@ -132,6 +133,30 @@ environments:
 Relative paths are resolved from the YAML file location. Entries under `schema.sources` are resolved relative to `schema.dir`. `source_dir` is accepted as an explicit alias for `dir`. If neither is configured, each source is resolved relative to the YAML file for backward compatibility.
 
 Environment variables in the `${VARIABLE}` form are expanded when the configuration is loaded.
+
+### Clone data between environments
+
+The initial cloning implementation copies every user table from the source environment. The target schema must already exist with matching columns. Create a profile interactively:
+
+```bash
+schemy clone setup development
+```
+
+This adds configuration equivalent to:
+
+```yaml
+clones:
+  development:
+    from: runtime
+    to: local
+    mode: replace # append is also supported
+    tables:
+      all: true
+```
+
+Run it with `schemy clone development`. `replace` asks for confirmation, truncates the target tables without `CASCADE`, streams their data with PostgreSQL `COPY`, and updates owned sequences. Use `--yes` for automation. `append` preserves existing rows and adds the source rows.
+
+The clone reads from a consistent source snapshot and writes within a target transaction. Foreign keys determine table order; cross-table cycles are rejected for now. Internal `pg_*`, `information_schema`, `schemy`, and `atlas_schema_revisions` schemas are excluded.
 
 ## Commands
 

@@ -1,6 +1,6 @@
 
 # Build stage
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 
 WORKDIR /src
 
@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 \
     -o /out/schemy ./cmd/schemy
 
 # Runtime stage
-FROM alpine:3.23
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates
 

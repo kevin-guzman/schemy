@@ -174,6 +174,9 @@ schemy diff --env local
 # Generate an up migration and its rollback migration.
 schemy generate add_phone --env local
 
+# Generate only the up migration (without a rollback file).
+schemy generate add_phone --env local --up-only
+
 # Apply all pending migrations.
 schemy up --env runtime
 

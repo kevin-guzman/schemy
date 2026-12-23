@@ -67,6 +67,7 @@ func TestPostGenerateSuccessPublishesArtifacts(t *testing.T) {
 		"20260101000000_init.sql",
 		"CREATE TABLE example (id integer);\n",
 		"DROP TABLE example;\n",
+		true,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +110,7 @@ func TestPostGenerateFailuresLeaveSchemyArtifactsUnpublished(t *testing.T) {
 				"20260101000000_probe.sql",
 				"SELECT 1;\n",
 				"SELECT 2;\n",
+				true,
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -139,7 +141,7 @@ func TestPostGenerateFailuresLeaveSchemyArtifactsUnpublished(t *testing.T) {
 func TestPublishRefusesFilesCreatedByPostGenerate(t *testing.T) {
 	migrations := t.TempDir()
 	down := t.TempDir()
-	artifacts, err := prepareGeneratedArtifacts(migrations, down, "20260101000000_probe.sql", "SELECT 1;\n", "SELECT 2;\n")
+	artifacts, err := prepareGeneratedArtifacts(migrations, down, "20260101000000_probe.sql", "SELECT 1;\n", "SELECT 2;\n", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,5 +155,34 @@ func TestPublishRefusesFilesCreatedByPostGenerate(t *testing.T) {
 	body, err := os.ReadFile(artifacts.upPath)
 	if err != nil || string(body) != "external" {
 		t.Fatalf("existing output changed: %q, %v", body, err)
+	}
+}
+
+func TestUpOnlyPublishesWithoutDownMigration(t *testing.T) {
+	root := t.TempDir()
+	migrations := filepath.Join(root, "migrations")
+	down := filepath.Join(root, ".schemy", "down")
+	artifacts, err := prepareGeneratedArtifacts(
+		migrations,
+		down,
+		"20260101000000_probe.sql",
+		"SELECT 1;\n",
+		"",
+		false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer artifacts.cleanup()
+	if err := artifacts.publish(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{artifacts.upPath, artifacts.atlasPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("published artifact %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(down); !os.IsNotExist(err) {
+		t.Fatalf("down directory should not be created, got %v", err)
 	}
 }

@@ -192,6 +192,9 @@ schemy diff --env local
 # Reconstruye las migraciones en una base temporal y genera el cambio.
 schemy generate add_phone --env local
 
+# Generar solamente la migración up (sin archivo de rollback).
+schemy generate add_phone --env local --up-only
+
 # Ejecuta las pendientes en un entorno.
 schemy up --env runtime
 

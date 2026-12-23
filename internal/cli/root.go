@@ -112,7 +112,8 @@ func (a *app) diffCommand() *cobra.Command {
 }
 
 func (a *app) generateCommand() *cobra.Command {
-	return &cobra.Command{
+	var upOnly bool
+	cmd := &cobra.Command{
 		Use:   "generate <name>",
 		Short: "Generate an Atlas-compatible versioned migration",
 		Args:  cobra.ExactArgs(1),
@@ -154,9 +155,13 @@ func (a *app) generateCommand() *cobra.Command {
 			if len(up.Statements) == 0 {
 				return fmt.Errorf("schema has no changes")
 			}
-			down, err := differ.ReversePlan(cmd.Context())
-			if err != nil {
-				return fmt.Errorf("generate down migration: %w", err)
+			var downSQL string
+			if !upOnly {
+				down, err := differ.ReversePlan(cmd.Context())
+				if err != nil {
+					return fmt.Errorf("generate down migration: %w", err)
+				}
+				downSQL = schema.Render(down, env.Schema.DeferFunctionValidation)
 			}
 			version := nextMigrationVersion(time.Now().UTC(), files)
 			filename := version + "_" + name + ".sql"
@@ -167,7 +172,8 @@ func (a *app) generateCommand() *cobra.Command {
 				env.Migrations.DownDir,
 				filename,
 				schema.Render(up, env.Schema.DeferFunctionValidation),
-				schema.Render(down, env.Schema.DeferFunctionValidation),
+				downSQL,
+				!upOnly,
 			)
 			if err != nil {
 				return err
@@ -181,10 +187,16 @@ func (a *app) generateCommand() *cobra.Command {
 			if err := artifacts.publish(); err != nil {
 				return err
 			}
-			fmt.Fprintf(a.out, "Generated %s\nGenerated %s\nUpdated %s\n", upPath, downPath, filepath.Join(env.Migrations.Dir, "atlas.sum"))
+			fmt.Fprintf(a.out, "Generated %s\n", upPath)
+			if !upOnly {
+				fmt.Fprintf(a.out, "Generated %s\n", downPath)
+			}
+			fmt.Fprintf(a.out, "Updated %s\n", filepath.Join(env.Migrations.Dir, "atlas.sum"))
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&upOnly, "up-only", false, "generate only the up migration")
+	return cmd
 }
 
 func (a *app) upCommand() *cobra.Command {
@@ -453,25 +465,31 @@ type pendingGeneratedArtifacts struct {
 	atlasPath     string
 	originalAtlas []byte
 	hadAtlas      bool
+	includeDown   bool
 }
 
-func prepareGeneratedArtifacts(migrationsDir, downDir, filename, up, down string) (artifacts *pendingGeneratedArtifacts, err error) {
+func prepareGeneratedArtifacts(migrationsDir, downDir, filename, up, down string, includeDown bool) (artifacts *pendingGeneratedArtifacts, err error) {
 	if err := os.MkdirAll(migrationsDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create migrations directory: %w", err)
 	}
-	if err := os.MkdirAll(downDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create down migrations directory: %w", err)
+	if includeDown {
+		if err := os.MkdirAll(downDir, 0o755); err != nil {
+			return nil, fmt.Errorf("create down migrations directory: %w", err)
+		}
 	}
 	artifacts = &pendingGeneratedArtifacts{
-		upPath:    filepath.Join(migrationsDir, filename),
-		downPath:  filepath.Join(downDir, filename),
-		atlasPath: filepath.Join(migrationsDir, "atlas.sum"),
+		upPath:      filepath.Join(migrationsDir, filename),
+		downPath:    filepath.Join(downDir, filename),
+		atlasPath:   filepath.Join(migrationsDir, "atlas.sum"),
+		includeDown: includeDown,
 	}
 	if err := requireMissing(artifacts.upPath); err != nil {
 		return nil, err
 	}
-	if err := requireMissing(artifacts.downPath); err != nil {
-		return nil, err
+	if includeDown {
+		if err := requireMissing(artifacts.downPath); err != nil {
+			return nil, err
+		}
 	}
 
 	defer func() {
@@ -482,8 +500,10 @@ func prepareGeneratedArtifacts(migrationsDir, downDir, filename, up, down string
 	if artifacts.stagedUp, err = stageFile(migrationsDir, ".schemy-up-*.tmp", up); err != nil {
 		return nil, err
 	}
-	if artifacts.stagedDown, err = stageFile(downDir, ".schemy-down-*.tmp", down); err != nil {
-		return nil, err
+	if includeDown {
+		if artifacts.stagedDown, err = stageFile(downDir, ".schemy-down-*.tmp", down); err != nil {
+			return nil, err
+		}
 	}
 
 	if _, statErr := os.Stat(artifacts.atlasPath); statErr == nil {
@@ -567,8 +587,10 @@ func (artifacts *pendingGeneratedArtifacts) publish() error {
 	if err := requireMissing(artifacts.upPath); err != nil {
 		return err
 	}
-	if err := requireMissing(artifacts.downPath); err != nil {
-		return err
+	if artifacts.includeDown {
+		if err := requireMissing(artifacts.downPath); err != nil {
+			return err
+		}
 	}
 	currentAtlas, err := os.ReadFile(artifacts.atlasPath)
 	if artifacts.hadAtlas {
@@ -605,12 +627,14 @@ func (artifacts *pendingGeneratedArtifacts) publish() error {
 	}
 	publishedUp = true
 	artifacts.stagedUp = ""
-	if err := os.Rename(artifacts.stagedDown, artifacts.downPath); err != nil {
-		rollback()
-		return fmt.Errorf("publish down migration: %w", err)
+	if artifacts.includeDown {
+		if err := os.Rename(artifacts.stagedDown, artifacts.downPath); err != nil {
+			rollback()
+			return fmt.Errorf("publish down migration: %w", err)
+		}
+		publishedDown = true
+		artifacts.stagedDown = ""
 	}
-	publishedDown = true
-	artifacts.stagedDown = ""
 	if artifacts.hadAtlas {
 		backup, err := os.CreateTemp(filepath.Dir(artifacts.atlasPath), ".schemy-atlas-backup-*.tmp")
 		if err != nil {
